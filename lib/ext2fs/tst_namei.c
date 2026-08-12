@@ -25,6 +25,39 @@ struct path_case {
 	errcode_t error;
 };
 
+static int check_open_mode(const char *image, int flags, int indexed)
+{
+	ext2_filsys fs = NULL;
+	struct ext2_inode inode;
+	ext2_ino_t ino;
+	errcode_t err, close_err;
+	int failed = 0;
+
+	err = ext2fs_open(image, flags | EXT2_FLAG_64BITS, 0, 0,
+			  unix_io_manager, &fs);
+	if (err) {
+		fprintf(stderr, "open (flags=%d): %ld\n", flags, (long)err);
+		return 1;
+	}
+	if (indexed >= 0) {
+		err = ext2fs_lookup(fs, EXT2_ROOT_INO, "lost+found", 10,
+				    NULL, &ino);
+		if (!err)
+			err = ext2fs_read_inode(fs, ino, &inode);
+		if (err || !!(inode.i_flags & EXT2_INDEX_FL) != indexed) {
+			fprintf(stderr, "lost+found (flags=%d): error=%ld; expected indexed=%d\n",
+				flags, (long)err, indexed);
+			failed = 1;
+		}
+	}
+	close_err = ext2fs_close_free(&fs);
+	if (close_err) {
+		fprintf(stderr, "close (flags=%d): %ld\n", flags, (long)close_err);
+		failed = 1;
+	}
+	return failed;
+}
+
 static int check_path(ext2_filsys fs, const char *path, int follow,
 		      ext2_ino_t expected, errcode_t error)
 {
@@ -138,6 +171,27 @@ int main(void)
 		failed |= check_path(fs, "foo/", 0, sub, 0);
 		printf("namei %s: %s\n", indexed ? "indexed" : "linear", failed ? "FAIL" : "OK");
 	}
+	CHECK(ext2fs_close_free(&fs));
+	/* Read-only opens must not require or modify lost+found. */
+	failed |= check_open_mode(image, 0, -1);
+	CHECK(ext2fs_open2(image, NULL, EXT2_FLAG_RW | EXT2_FLAG_64BITS,
+			   0, 0, unix_io_manager, &fs));
+	CHECK(ext2fs_read_bitmaps(fs));
+	CHECK(ext2fs_mkdir(fs, EXT2_ROOT_INO, 0, "lost+found"));
+	CHECK(ext2fs_lookup(fs, EXT2_ROOT_INO, "lost+found", 10, NULL, &dir));
+	CHECK(ext2fs_expand_dir(fs, dir));
+	CHECK(ext2fs_read_inode(fs, dir, &inode));
+	if (!(inode.i_flags & EXT2_INDEX_FL)) {
+		fprintf(stderr, "lost+found fixture is not indexed\n");
+		failed = 1;
+		goto out;
+	}
+	CHECK(ext2fs_close_free(&fs));
+	failed |= check_open_mode(image, 0, 1);
+	failed |= check_open_mode(image, EXT2_FLAG_RW, 0);
+	/* The read-write fixup must persist across another read-only open. */
+	failed |= check_open_mode(image, 0, 0);
+	printf("open modes: %s\n", failed ? "FAIL" : "OK");
 out:
 	if (fs)
 		ext2fs_close_free(&fs);
