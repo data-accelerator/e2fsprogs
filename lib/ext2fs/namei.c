@@ -106,7 +106,8 @@ static errcode_t dir_namei(ext2_filsys fs, ext2_ino_t root, ext2_ino_t dir,
 	ext2_ino_t inode;
 	errcode_t retval;
 
-	if ((c = *pathname) == '/') {
+	/* An empty path has nothing to strip, callers pass one for the root. */
+	if (pathlen > 0 && *pathname == '/') {
         	dir = root;
 		pathname++;
 		pathlen--;
@@ -120,11 +121,19 @@ static errcode_t dir_namei(ext2_filsys fs, ext2_ino_t root, ext2_ino_t dir,
 		}
 		if (pathlen < 0)
 			break;
+		/* A repeated separator carries no name, and looking up an empty
+		 * component would rewrite the original symlink text. */
+		if (!len)
+			continue;
 		retval = ext2fs_lookup (fs, dir, thisname, len, buf, &inode);
 		if (retval) return retval;
         	retval = follow_link (fs, root, dir, inode,
 				      link_count, buf, &dir);
         	if (retval) return retval;
+		/* A component followed by '/' must be a directory, and a
+		 * trailing '/' is such a separator. */
+		retval = ext2fs_check_directory(fs, dir);
+		if (retval) return retval;
     	}
 	*name = thisname;
 	*namelen = len;

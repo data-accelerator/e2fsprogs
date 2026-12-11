@@ -89,6 +89,16 @@ static errcode_t disable_htree_for_lost_found(ext2_filsys fs) {
     char *name = "lost+found";
     errcode_t ret;
     ext2_ino_t ino;
+    /*
+     * This fixup writes the inode back, which is only allowed on a
+     * read-write filesystem. On a read-only one ext2fs_write_inode()
+     * would fail with EXT2_ET_RO_FILSYS (or with the I/O error of the
+     * underlying read-only device), and would make ext2fs_open() fail
+     * as a whole. Nothing is written in read-only mode anyway, so the
+     * htree flag can simply be left alone.
+     */
+    if (!(fs->flags & EXT2_FLAG_RW))
+        return 0;
     ret = ext2fs_lookup(fs, EXT2_ROOT_INO, name, strlen(name), 0, &ino);
     if (ret) {
         return ret;
