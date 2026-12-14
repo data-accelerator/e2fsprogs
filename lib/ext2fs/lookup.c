@@ -168,7 +168,11 @@ errcode_t ext2fs_lookup(ext2_filsys fs, ext2_ino_t dir, const char *name,
     if ((retval = ext2fs_read_inode(fs, dir, &diri)) != 0)
         return retval;
 
-    if (diri.i_flags & EXT2_INDEX_FL)
+    /* '.' and '..' live in the HTree root block, which dx_namei never
+     * searches, so they take the linear probe below. */
+    if ((diri.i_flags & EXT2_INDEX_FL) &&
+        !(namelen == 1 && name[0] == '.') &&
+        !(namelen == 2 && name[0] == '.' && name[1] == '.'))
         return dx_namei(fs, dir, &diri, name, namelen, buf, inode);
 
     ls.name = name;
